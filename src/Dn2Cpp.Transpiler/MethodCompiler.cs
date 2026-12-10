@@ -37,7 +37,7 @@ namespace Dn2Cpp;
 /// from its text and any consumer that needs the origin must carry it here.
 /// <c>ArgSlot</c> is that for <c>ldarga</c>: the IL argument number whose address
 /// this entry holds.</summary>
-internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null)
+internal sealed record StackEntry(string Expr, StackKind Kind, string CppType, TypeDesc? TypeToken = null, TypeDesc? StaticType = null, int? BlobLen = null, string? StrLiteral = null, bool NonNull = false, bool SlotAddr = false, bool KnownNull = false, int? ArgSlot = null, MethodInfo? DelegateMethod = null, bool DelegateVirtual = false, string? DelegateTag = null, bool DelegateAddressReady = false, bool SpilledSingle = false, int? AwaitOptions = null, (string Owner, int Token, bool Field, string Name, int Arity)? ReflectedMember = null)
 {
     // The IL F kind is shared; a join may store a known binary32 value in the common double slot.
     public bool IsSinglePrecision => Kind == StackKind.R8 && (CppType == "float" || SpilledSingle);
@@ -3683,14 +3683,20 @@ internal sealed partial class MethodCompiler : IEvalStack
                 // a type. Their RuntimeMethodHandle/RuntimeFieldHandle payload is opaque in
                 // an AOT image; carry a dummy raw handle to the Get*FromHandle intrinsic,
                 // which raises the same catchable unsupported boundary as MethodHandle.
+                // A member the transpile resolves carries its declaring type-info and
+                // definition token to a directly-following Get*FromHandle, which mints the
+                // member's MethodInfo/FieldInfo from its kept row (the expression-tree
+                // pattern; Compilation.ApplyMemberFromHandle keeps the row).
                 if (tokenHandle.Kind is HandleKind.MethodDefinition or HandleKind.MethodSpecification)
                 {
                     Push(StackKind.Ptr, "void*", "nullptr");
+                    _stack[^1] = _stack[^1] with { ReflectedMember = ResolvedMemberToken(tokenHandle) };
                     break;
                 }
                 if (tokenHandle.Kind is HandleKind.FieldDefinition)
                 {
                     Push(StackKind.Ptr, "void*", "nullptr");
+                    _stack[^1] = _stack[^1] with { ReflectedMember = ResolvedMemberToken(tokenHandle) };
                     break;
                 }
                 if (tokenHandle.Kind == HandleKind.MemberReference)
@@ -3702,6 +3708,7 @@ internal sealed partial class MethodCompiler : IEvalStack
                         throw new NotSupportedException(
                             $"ldtoken MemberReference signature kind {memberKind} is not supported");
                     Push(StackKind.Ptr, "void*", "nullptr");
+                    _stack[^1] = _stack[^1] with { ReflectedMember = ResolvedMemberToken(tokenHandle) };
                     break;
                 }
                 // ResolveCastTarget, not ResolveTypeToken: a cross-assembly

@@ -144,6 +144,8 @@ internal sealed partial class MethodCompiler
         (["Dn2Cpp.Runtime.HotUpdate"], static (mc, _, n, sig) => mc.TryEmitHotUpdateIntrinsic(n, sig)),
         // Console.Error stderr-write surface.
         (["Dn2Cpp.Runtime.ConsoleRuntime"], static (mc, _, n, sig) => mc.TryEmitConsoleRuntimeIntrinsic(n, sig)),
+        // Expression.Compile's native half (Dn2Cpp.Runtime.ExpressionCompiler).
+        (["Dn2Cpp.Runtime.ExpressionRuntime"], static (mc, _, n, sig) => mc.TryEmitExpressionRuntimeIntrinsic(n, sig)),
         // The Object-virtual Equals(object) and IComparable.CompareTo(object) of the
         // intrinsic value-type family — one arm each for all six. MUST precede their
         // per-type tables below.
@@ -392,6 +394,24 @@ internal sealed partial class MethodCompiler
         {
             var dirPath = Pop();
             Push(StackKind.I4, "int32_t", $"dn2cpp_hotupdate_load_dir({Cast(dirPath, "Dn2CppString*")})");
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>The native half of Dn2Cpp.Runtime.ExpressionCompiler
+    /// (runtime/core/intrinsics/dn2cpp_expression.cpp).</summary>
+    private bool TryEmitExpressionRuntimeIntrinsic(string name, MethodSignature<TypeDesc> sig)
+    {
+        if (name == "MakeDelegate" && sig.ParameterTypes.Length == 4)
+        {
+            var constants = Pop();
+            var signature = Pop();
+            var source = Pop();
+            var type = Pop();
+            Push(StackKind.Ref, "Dn2CppObject*",
+                $"dn2cpp_expr_make_delegate({Cast(type, "Dn2CppType*")}, {Cast(source, "Dn2CppString*")}, "
+                + $"{Cast(signature, "Dn2CppString*")}, {Cast(constants, "Dn2CppArrayRef*")})");
             return true;
         }
         return false;

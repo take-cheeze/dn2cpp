@@ -2346,11 +2346,17 @@ a per-library cut does not scale — ask first whether the wall is general.
 
 Ask what the *caller* does with the result.
 
-- **Load-bearing → fail loud.** `Expression.Compile()`, `DynamicMethod`,
-  `Reflection.Emit`: the caller wants a delegate and cannot proceed without one,
-  so any value handed back is a lie it then executes. Cut at reachability; call
-  sites throw a catchable `PlatformNotSupportedException` naming the member
-  (`Compilation.IsDynamicCodegenMember`).
+- **Load-bearing → fail loud.** `DynamicMethod`, `Reflection.Emit`: the caller
+  wants a delegate and cannot proceed without one, so any value handed back is a
+  lie it then executes. Cut at reachability; call sites throw a catchable
+  `PlatformNotSupportedException` naming the member
+  (`Compilation.IsDynamicCodegenMember`). `Expression.Compile()` is served
+  instead of cut: its call sites route to `Dn2Cpp.Runtime.ExpressionCompiler`,
+  which lowers the tree to nfcast source (`third_party/nfcast`) and binds a real
+  delegate through the reflection-bind registry (`DN2CPP_DGBIND_DYNAMIC`,
+  `runtime/core/intrinsics/dn2cpp_expression.cpp`). A node it does not lower
+  still fails loud: the compiler throws `PlatformNotSupportedException` naming
+  it, before any delegate exists.
 - **Diagnostic → degrade, and say so.** `System.Diagnostics.StackTrace` /
   `StackFrame`: every caller proceeds regardless of what it finds. Under
   `--shadow-stack` the current-stack ctors materialize the live shadow stack's

@@ -1063,6 +1063,67 @@ internal sealed partial class Compilation
         return false;
     }
 
+    /// <summary><c>ldtoken &lt;member&gt;</c> + <c>MethodBase.GetMethodFromHandle</c> /
+    /// <c>FieldInfo.GetFieldFromHandle</c>, the pair the C# compiler emits for a member an
+    /// expression tree names. The member's row is kept and callable (an expression tree
+    /// compiled by Dn2Cpp.Runtime.ExpressionCompiler invokes it), and its owner keeps its
+    /// member tables: <c>Expression.Property(e, getter)</c> finds the property through
+    /// <c>DeclaringType.GetProperties</c>, so an accessor also lists its property.</summary>
+    private void ApplyMemberFromHandle(RResolved members)
+    {
+        foreach (var e in members.Items)
+        {
+            if (e.Owner is not { } owner || ContainsGenericVar(owner) || ContainsCanonPlaceholder(owner))
+                continue;
+            NoteReflectionMetadataOwner(owner);
+            NoteListedRows(new List<REntity> { e });
+            if (e.Kind == REntityKind.Field && e.Field is { } field)
+            {
+                ReachReflectedField(field, reads: true);
+                continue;
+            }
+            if (e.Kind != REntityKind.Method || e.Method is not { } method)
+                continue;
+            // The token names exactly this method, as a named selection does, so a
+            // runtime-owned owner (string) lists its callable row too.
+            _reflectionNamedSelections.Add(method);
+            if (method.Name == ".ctor")
+            {
+                ConstructSelected(method);
+                continue;
+            }
+            InvokeTarget(method);
+            if (method.Name.Length > 4 && (method.Name.StartsWith("get_", StringComparison.Ordinal)
+                || method.Name.StartsWith("set_", StringComparison.Ordinal)))
+                NoteListedRows(SelectMembers(owner, LookupMemberKind.Property, method.Name.Substring(4),
+                    ReflectionApis.DefaultLookup | ReflectionApis.NonPublic, null, -1), namedProperty: true);
+        }
+    }
+
+    /// <summary>The operator rows the Linq.Expressions binary factories find by
+    /// reflection when a tree is built: <c>Expression.Equal(l, r)</c> over strings looks
+    /// up <c>string.op_Equality</c> through <c>GetMethod</c>, and without the row the node
+    /// falls back to reference equality. Kept, callable, when Expression.Compile is
+    /// reached, so a compiled <c>s == t</c> compares contents as on .NET.</summary>
+    internal void KeepExpressionOperatorRows()
+    {
+        if (FindClassByFullName("System.String") is not { } owner)
+            return;
+        NoteReflectionMetadataOwner(owner);
+        foreach (var name in new[] { "op_Equality", "op_Inequality" })
+        {
+            var rows = SelectMembers(owner, LookupMemberKind.Method, name,
+                ReflectionApis.DefaultLookup | ReflectionApis.NonPublic, null, -1);
+            NoteListedRows(rows);
+            foreach (var e in rows)
+                if (e.Kind == REntityKind.Method && e.Method is { } method)
+                {
+                    _reflectionNamedSelections.Add(method);
+                    InvokeTarget(method);
+                }
+        }
+    }
+
     private void ApplySite(ReflectionApplication app, int index)
     {
         var site = app.Summary.Sites[index];
@@ -1091,6 +1152,11 @@ internal sealed partial class Compilation
             return;
         }
         RResolved Op(sbyte slot) => Operand(app, site, slot);
+        if (api.Op == ReflectionOp.MemberFromHandle)
+        {
+            ApplyMemberFromHandle(Op(api.Target));
+            return;
+        }
         switch (api.Kind)
         {
             case ReflectionOpKind.TypeIdentity:

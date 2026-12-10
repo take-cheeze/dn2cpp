@@ -101,8 +101,18 @@ lane.
 **What does not, and will not.** Read these before you plan around them —
 each is settled, and each refuses out loud rather than answering wrong:
 
-- No `System.Reflection.Emit`, `dynamic`/DLR, or expression-tree
-  `Compile()`: there is no JIT to emit into.
+- No `System.Reflection.Emit` or `dynamic`/DLR: there is no JIT to emit
+  into. Expression-tree `Compile()` is the one exception, through an
+  interpreter rather than a JIT: `Dn2Cpp.Runtime.ExpressionCompiler` lowers
+  the tree to nfcast (a vendored Lua-subset interpreter,
+  `third_party/nfcast`) and binds a delegate of the tree's type. It covers
+  bool/int/long/float/double arithmetic, comparisons, `?:`, `&&`/`||`,
+  conversions, `Math.*`, and fields, properties, methods and constructors of
+  .NET objects through reflection; any other node (blocks, loops,
+  assignment, other primitives) throws a catchable
+  `PlatformNotSupportedException` naming the node. On Linux,
+  `NFCAST_TIER=1` with `NFCXX=<nfcxx driver>` tiers hot numeric lambdas to
+  native code.
 - `MakeGenericType`/`MakeGenericMethod` reach only instantiations in the
   AOT image; anything else throws. A recognized call whose type arguments
   are known, and satisfy the definition's constraints, is served as if the

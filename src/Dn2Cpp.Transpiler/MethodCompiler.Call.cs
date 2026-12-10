@@ -2102,6 +2102,17 @@ internal sealed partial class MethodCompiler
         // [[noreturn]] throw is unreachable and only keeps the eval stack typed.
         if (_c.IsDynamicCodegenMember(callee.DeclaringClass, callee.Name))
         {
+            // Expression<TDelegate>.Compile and LambdaExpression.Compile run the tree
+            // through Dn2Cpp.Runtime.ExpressionCompiler (nfcast) instead. The overloads'
+            // extra argument (preferInterpretation, a DebugInfoGenerator) changes nothing
+            // there, so it is evaluated and dropped.
+            if (callee.Name == "Compile" && !callee.IsStatic && _c.ExpressionCompileShim(callee.DeclaringClass) is { } shim)
+            {
+                for (int i = callee.Signature.ParameterTypes.Length; i > 0; i--)
+                    Emit($"(void)({Pop().Expr});");
+                EmitManagedCall(shim, isCallvirt: false);
+                return;
+            }
             if (!callee.DeclaringClass.IsValueType)
                 _c.NoteReferencedType(callee.DeclaringClass);
             NoteReferenceClass(callee.Signature.ReturnType);

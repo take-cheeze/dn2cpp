@@ -61,6 +61,47 @@ internal sealed partial class MethodCompiler
         }
     }
 
+    /// <summary>The (declaring type-info, definition token, is-field) of the member an
+    /// <c>ldtoken</c> names, or null when it does not resolve to a non-generic member of
+    /// a closed type with a type-info (Get*FromHandle then keeps its unsupported
+    /// boundary).</summary>
+    private (string Owner, int Token, bool Field, string Name, int Arity)? ResolvedMemberToken(EntityHandle handle)
+    {
+        try
+        {
+            bool isField = handle.Kind == HandleKind.FieldDefinition
+                || handle.Kind == HandleKind.MemberReference
+                    && _reader.GetMemberReference((MemberReferenceHandle)handle).GetKind() == MemberReferenceKind.Field;
+            ClassInfo owner;
+            int token, arity = 0;
+            string name;
+            if (isField)
+            {
+                var (cls, field) = ResolveField(SRME.GetToken(handle), ILOpCode.Ldtoken);
+                owner = cls;
+                token = SRME.GetToken(field.Handle);
+                name = field.Name;
+            }
+            else
+            {
+                var method = ResolveMethodHandle(handle, "ldtoken");
+                if (method.Context.MethodArgs.Length > 0)
+                    return null;
+                owner = method.DeclaringClass;
+                token = SRME.GetToken(method.Handle);
+                name = method.Name;
+                arity = method.EnsureSignature().Signature.ParameterTypes.Length;
+            }
+            if (Compilation.ContainsCanonPlaceholder(owner) || TypeInfoExpr(TypeDesc.MakeClass(owner)) is not { } ti)
+                return null;
+            return (ti, token, isField, name, arity);
+        }
+        catch (NotSupportedException e) when (!Compilation.IsMustEscape(e))
+        {
+            return null;
+        }
+    }
+
     /// <summary>Resolves a method token the way a call site does — a plain
     /// MethodDefinition directly, a generic-instantiated method (MethodSpecification)
     /// or a method on a generic / cross-module type (MemberReference) through the

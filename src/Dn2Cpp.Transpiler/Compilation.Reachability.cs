@@ -354,7 +354,14 @@ internal sealed partial class Compilation
         // every call site throws a catchable PlatformNotSupportedException, the
         // NativeAOT posture.
         if (IsDynamicCodegenMember(m.DeclaringClass, m.Name))
+        {
+            // Compile's call sites route to Dn2Cpp.Runtime.ExpressionCompiler, which must be
+            // reached here, with the rest of the program, so the virtual members its walk
+            // reads are live.
+            if (m.Name == "Compile" && !m.IsStatic)
+                ExpressionCompileShim(m.DeclaringClass, drain: false);
             return;
+        }
         // The socket / name-resolution platform layer is absent, so its whole live surface
         // is cut generically and every site throws a catchable PlatformNotSupportedException
         // (CoreIntrinsics.BdAbsentNetworkPal). This is the cut that has to happen HERE
@@ -4127,6 +4134,56 @@ internal sealed partial class Compilation
         Reach(method);
         DrainReachability();
         return method;
+    }
+
+    /// <summary>The Dn2Cpp.Runtime.ExpressionCompiler entry a call of
+    /// <c>Compile</c> on <paramref name="declaring"/> (<c>Expression&lt;TDelegate&gt;</c>
+    /// or <c>LambdaExpression</c>) is routed to, reached; null when the loaded shim
+    /// has none, and the call keeps throwing PlatformNotSupportedException. The
+    /// entry binds its delegate through the reflection-bind registry, so reaching it
+    /// asks for the registry and the Invoke rows.</summary>
+    internal MethodInfo? ExpressionCompileShim(ClassInfo declaring, bool drain = true)
+    {
+        string def = GenericDefFullName(declaring);
+        TypeDesc? delegateType = null;
+        if (def == "System.Linq.Expressions.Expression" && declaring.Context.TypeArgs is [var arg])
+            delegateType = arg;
+        else if (def != "System.Linq.Expressions.LambdaExpression")
+            return null;
+        if (!TypeIndex().TryGetValue(("Dn2Cpp.Runtime", "ExpressionCompiler"), out var candidates))
+            return null;
+        foreach (var (module, handle) in candidates)
+        {
+            if (module.AssemblyName != "Dn2Cpp.Runtime" || !module.ClassMap.TryGetValue(handle, out var owner))
+                continue;
+            MethodInfo? entry = null;
+            if (delegateType is not null)
+            {
+                foreach (var h in module.Reader.GetTypeDefinition(handle).GetMethods())
+                {
+                    var md = module.Reader.GetMethodDefinition(h);
+                    if (module.Reader.StringComparer.Equals(md.Name, "Compile") && md.GetGenericParameters().Count == 1)
+                    {
+                        entry = InstantiateMethodOnClass(owner, module, h, new[] { delegateType });
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                entry = owner.EnsureMembers().Methods.FirstOrDefault(m => m.Name == "CompileLambda" && m.IsStatic && m.Rva != 0);
+            }
+            if (entry is null)
+                continue;
+            NeedsReflectionDelegateBind = true;
+            NeedsDelegateInvokeRows = true;
+            KeepExpressionOperatorRows();
+            Reach(entry);
+            if (drain)
+                DrainReachability();
+            return entry;
+        }
+        return null;
     }
 
     internal MethodInfo SingleJoinHelper()

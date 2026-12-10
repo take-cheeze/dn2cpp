@@ -88,6 +88,7 @@ namespace ReflectTypes
             ReflectSerializerWrapperSeedSubset.Program.Run();
             ReflectIndexerEdgeSubset.Program.Run();
             DynamicCodegenSubset.Program.Run();
+            ExpressionCompileSubset.Program.Run();
             VoidIdentitySubset.Program.Run();
             StackTraceSubset.Program.Run();
             StackTraceThrowSubset.Program.Run();
