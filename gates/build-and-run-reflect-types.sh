@@ -71,15 +71,20 @@
 # anyone pruning this bucket by theme.
 #
 # Also covers the dynamic-code-generation surface cut: Expression tree building
-# transpiles, but Expression.Compile / Reflection.Emit construction throws a
-# catchable PlatformNotSupportedException (the NativeAOT posture).
+# transpiles, Reflection.Emit construction throws a catchable
+# PlatformNotSupportedException (the NativeAOT posture), and Expression.Compile
+# runs through the nfcast expression compiler (ExpressionCompileSubset, every line
+# of which matches real .NET), throwing that exception for a node it does not cover.
 # MemberHandleSubset covers Roslyn's legal ldtoken method/field forms (definition,
-# specification and cross-module MemberReference) and their catchable raw-handle boundary.
+# specification and cross-module MemberReference): a non-generic method or a field of
+# a type with member rows resolves through dn2cpp_methodref_from_token /
+# dn2cpp_fieldref_from_token as on .NET, and a generic method instance or a field of a
+# runtime-owned type (string.Empty) keeps the catchable raw-handle boundary.
 #
 # And, right beside it, its OPPOSITE — the degraded stack-trace model
 # (StackTraceSubset). The two sections are the two halves of the rule in
 # docs/ARCHITECTURE.md §4-B: a DIAGNOSTIC API degrades, a LOAD-BEARING one fails loud.
-# Expression.Compile()'s caller cannot proceed without the delegate, so it throws;
+# DynamicMethod's caller cannot proceed without the delegate, so it throws;
 # `new StackTrace()`'s caller proceeds regardless of what it finds, so it returns a real
 # object with ZERO frames whose ToString() says "   at <stack trace unavailable in AOT>"
 # rather than "" (an empty string would read as "the stack was empty" — a silent lie).
@@ -140,7 +145,7 @@
 # carried; HasDefaultValue/IsOut answer exactly from the attributes word), and
 # Type.GetGenericParameterConstraints throws it where real .NET throws
 # InvalidOperationException for its non-parameter receiver, the
-# dynamic-codegen section's Compile()/DynamicMethod throw where the JIT-backed
+# dynamic-codegen section's uncovered Compile()/DynamicMethod throw where the JIT-backed
 # runtime succeeds, and the assembly section's loud cut throws the catchable
 # PlatformNotSupportedException where real .NET probes the loader
 # (Assembly.LoadFile -> FileNotFoundException).

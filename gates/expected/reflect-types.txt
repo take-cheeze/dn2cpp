@@ -759,10 +759,36 @@ get-only set: InvalidOperationException
 Lambda
 1
 Parameter
+41
 PlatformNotSupportedException
-System.Linq.Expressions.Expression.Compile requires dynamic code generation
+Expression.Compile: the Block node is not supported by dn2cpp's expression compiler
 caught as NotSupportedException
 PlatformNotSupportedException
+inc: 41
+hyp: 5
+lt: True
+collatz: 111
+conv: 2.5
+wrap: -1840700262
+neg: -4
+div0: DivideByZeroException
+trunc: -2
+single: 0.33333334
+checked: OverflowException
+shift: 8003
+cap: 12
+len2: 25
+dot: 11
+nameLen: 1
+sw: True
+nullref: NullReferenceException
+streq: True
+static: 1.5
+pick: 4
+isnull: True
+mk: 3
+built: 28
+lambda: 2.5
 True
 True
 True
@@ -1449,10 +1475,13 @@ named closed: BlockingCollection`1 1
 identity: True True True True
 thread local identity: True True True True
 == ldtoken member handles ==
-memberref-method=PlatformNotSupportedException
-methoddef=PlatformNotSupportedException
+Call
+memberref-method=built
+Call
+methoddef=built
 methodspec=PlatformNotSupportedException
-fielddef=PlatformNotSupportedException
+MemberAccess
+fielddef=built
 memberref-field=PlatformNotSupportedException
 == task runtime identity ==
 from-result runtime=True expected=True wrong=False

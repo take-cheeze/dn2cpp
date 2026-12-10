@@ -4,9 +4,10 @@ using System.Reflection.Emit;
 
 namespace DynamicCodegenSubset
 {
-    // The dynamic-code-generation surface (Reflection.Emit, DLR CallSite,
-    // Expression.Compile) is statically cut and throws a catchable
-    // PlatformNotSupportedException at run time — the NativeAOT posture.
+    // The dynamic-code-generation surface (Reflection.Emit, DLR CallSite) is
+    // statically cut and throws a catchable PlatformNotSupportedException at run
+    // time — the NativeAOT posture. Expression.Compile runs the tree in the
+    // nfcast interpreter instead; a tree it does not cover throws the same way.
     // Expression TREE BUILDING stays fully transpiled: libraries build trees
     // for metadata purposes without ever compiling them. This section
     // intentionally diverges from real .NET (whose JIT compiles both), hence
@@ -25,10 +26,19 @@ namespace DynamicCodegenSubset
             Console.WriteLine(lambda.Parameters.Count);   // 1
             Console.WriteLine(lambda.Body.NodeType);      // Parameter
 
-            // Compile() throws the precise type, with the member in the message.
+            // Compile() lowers the tree to the nfcast interpreter and binds a
+            // delegate (Dn2Cpp.Runtime.ExpressionCompiler).
+            Func<int, int> identity = lambda.Compile();
+            Console.WriteLine(identity(41));              // 41
+
+            // A tree the expression compiler does not cover still throws the
+            // precise type, naming the node.
+            ParameterExpression v = Expression.Variable(typeof(int), "v");
+            Expression<Func<int, int>> block = Expression.Lambda<Func<int, int>>(
+                Expression.Block(new[] { v }, Expression.Assign(v, p), v), p);
             try
             {
-                lambda.Compile();
+                block.Compile();
                 Console.WriteLine("compiled");
             }
             catch (PlatformNotSupportedException e)
@@ -40,7 +50,7 @@ namespace DynamicCodegenSubset
             // ...and is catchable as the NotSupportedException base (PNSE : NSE).
             try
             {
-                lambda.Compile();
+                block.Compile();
                 Console.WriteLine("compiled");
             }
             catch (NotSupportedException)

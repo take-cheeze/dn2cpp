@@ -250,6 +250,9 @@ internal static class CoreIntrinsicTypeMaps
         // itself is NOT intrinsic — it transpiles as an ordinary TextWriter subclass so
         // its vtable dispatches a spilled callvirt.
         "Dn2Cpp.Runtime.ConsoleRuntime",
+        // Expression.Compile's native half: MakeDelegate lowers to
+        // dn2cpp_expr_make_delegate.
+        "Dn2Cpp.Runtime.ExpressionRuntime",
         "System.String",
         "System.Delegate",
         "System.Type",

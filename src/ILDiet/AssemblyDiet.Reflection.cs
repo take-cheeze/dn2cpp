@@ -136,8 +136,12 @@ internal sealed partial class AssemblyDiet
                 throw new NotSupportedException("cannot resolve managed method: " + reference.FullName);
             return;
         }
-        // An explicit initializer token may later enter the original method.
+        // An explicit initializer token may later enter the original method. Any
+        // other method token keeps its body too: the MethodInfo GetMethodFromHandle
+        // mints from it (an expression tree's member) can be invoked, and the
+        // transpiler admits that body (Compilation.ApplyMemberFromHandle).
         if (IsStripped(method.DeclaringType) && IsRuntimeStaticCtor(method)) MarkMethod(method);
+        else if (method.HasBody || method.IsAbstract || method.IsPInvokeImpl || method.IsInternalCall) MarkMethod(reference);
         else KeepMethodSignature(method);
     }
 

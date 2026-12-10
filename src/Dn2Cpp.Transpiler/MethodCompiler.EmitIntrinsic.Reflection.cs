@@ -201,16 +201,26 @@ internal sealed partial class MethodCompiler
             }
             case ("System.Reflection.MethodBase", "GetMethodFromHandle"):
             {
-                for (int i = 0; i < sig.ParameterTypes.Length; i++)
+                for (int i = 1; i < sig.ParameterTypes.Length; i++)
                     Pop();
+                if (Pop().ReflectedMember is { Field: false } member)
+                {
+                    Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_methodref_from_token({member.Owner}, {member.Token}, \"{CppString(member.Name)}\", {member.Arity})");
+                    return true;
+                }
                 Emit("dn2cpp_throw_platform_not_supported(\"MethodBase.GetMethodFromHandle is not available in AOT-compiled code\");");
                 Push(StackKind.Ref, "Dn2CppObject*", "nullptr"); // unreachable; stack typing only
                 return true;
             }
             case ("System.Reflection.FieldInfo", "GetFieldFromHandle"):
             {
-                for (int i = 0; i < sig.ParameterTypes.Length; i++)
+                for (int i = 1; i < sig.ParameterTypes.Length; i++)
                     Pop();
+                if (Pop().ReflectedMember is { Field: true } member)
+                {
+                    Push(StackKind.Ref, "Dn2CppObject*", $"dn2cpp_fieldref_from_token({member.Owner}, {member.Token})");
+                    return true;
+                }
                 Emit("dn2cpp_throw_platform_not_supported(\"FieldInfo.GetFieldFromHandle is not available in AOT-compiled code\");");
                 Push(StackKind.Ref, "Dn2CppObject*", "nullptr"); // unreachable; stack typing only
                 return true;

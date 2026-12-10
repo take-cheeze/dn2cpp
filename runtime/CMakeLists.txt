@@ -92,6 +92,7 @@ endif()
 option(DN2CPP_USE_ZLIB    "Compile and link the vendored zlib for System.IO.Compression" ON)
 option(DN2CPP_USE_BROTLI  "Compile and link the vendored brotli for System.IO.Compression.Brotli" ON)
 option(DN2CPP_USE_ZSTD    "Compile and link the vendored Zstandard for System.IO.Compression" ON)
+option(DN2CPP_USE_NFCAST  "Compile and link the vendored nfcast interpreter for Expression.Compile" ON)
 option(DN2CPP_USE_CURL    "Compile and link the vendored libcurl (over vendored Mbed TLS + CA bundle) for HTTP/HTTPS transport" ON)
 option(DN2CPP_USE_HIGHWAY "Back the portable-SIMD ops with vendored Google Highway (static single-ISA, header-only)" ON)
 # DN2CPP_HIGHWAY_ARCH (PUBLIC: every TU linking the runtime) and DN2CPP_HOT_ARCH
@@ -531,6 +532,27 @@ else()
         _dn2cpp_compile_options_silent(dn2cpp_zlib)
         target_include_directories(dn2cpp_zlib PUBLIC "${DN2CPP_ROOT}/third_party/zlib")
         list(APPEND _rt_export_targets dn2cpp_zlib)
+    endif()
+
+    # Vendored nfcast (third_party/nfcast/DN2CPP-VENDORED.md): the Lua-subset
+    # interpreter that runs a compiled expression tree
+    # (runtime/core/intrinsics/dn2cpp_expression.cpp).
+    if(DN2CPP_USE_NFCAST)
+        set(_dn2cpp_nfcast_root "${DN2CPP_ROOT}/third_party/nfcast")
+        add_library(dn2cpp_nfcast STATIC
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_core.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_ops.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_parse.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_nodes.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_lib.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jit.cpp"
+            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_bytecode.cpp"
+            "${_dn2cpp_nfcast_root}/tools/lua54bc/lua54_chunk.cpp")
+        _dn2cpp_compile_options_silent(dn2cpp_nfcast)
+        target_include_directories(dn2cpp_nfcast PUBLIC "${_dn2cpp_nfcast_root}/lib/ast")
+        target_link_libraries(dn2cpp_nfcast PUBLIC ${CMAKE_DL_LIBS})
+        list(APPEND _rt_export_targets dn2cpp_nfcast)
     endif()
 
     # Vendored brotli, compiled in its
@@ -1027,6 +1049,10 @@ else()
         # dn2cpp_runtime's sources were listed before this call.
         target_compile_definitions(dn2cpp_runtime PUBLIC DN2CPP_USE_ZLIB)
         target_link_libraries(dn2cpp_runtime PUBLIC dn2cpp_zlib)
+    endif()
+    if(DN2CPP_USE_NFCAST)
+        target_compile_definitions(dn2cpp_runtime PRIVATE DN2CPP_USE_NFCAST)
+        target_link_libraries(dn2cpp_runtime PUBLIC dn2cpp_nfcast)
     endif()
     if(DN2CPP_USE_BROTLI)
         # PUBLIC link (like dn2cpp_zlib) so the app's generated*.cpp — whose

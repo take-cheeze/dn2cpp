@@ -1668,6 +1668,9 @@ struct Dn2CppDelegate : Dn2CppObject
 #define DN2CPP_DGBIND_CLOSED_INSTANCE 1
 #define DN2CPP_DGBIND_OPEN_INSTANCE   2
 #define DN2CPP_DGBIND_CLOSED_STATIC   3
+// A compiled expression tree (dn2cpp_expression.cpp): `target` is the compiled
+// lambda, `method` the delegate's own Invoke row, and the call runs the lambda.
+#define DN2CPP_DGBIND_DYNAMIC         4
 // What a call through a binding faults with before the row runs: nothing, or a
 // null receiver's NullReferenceException or bad IL. A static row's call has no
 // receiver, so a static abstract row's is always bad IL.
@@ -1753,6 +1756,23 @@ Dn2CppObject* dn2cpp_delegate_create_named(Dn2CppType* dt, Dn2CppObject* target,
     int32_t ignoreCase, int32_t throwOnFailure);
 // The boxed-invoker dispatch behind a dgrefl_* trampoline.
 Dn2CppObject* dn2cpp_reflbind_invoke(Dn2CppReflBind* ctx, Dn2CppObject* self, Dn2CppObject** argv);
+// The reflected Invoke row of a delegate type, or null when the image has none.
+Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_delegate_invoke_row(const Dn2CppTypeInfo* ti);
+// MethodBase.GetMethodFromHandle / FieldInfo.GetFieldFromHandle over a resolved
+// ldtoken: the row with definition token `token` on `owner`, as a MethodInfo,
+// ConstructorInfo or FieldInfo. A method's name and parameter count find a
+// runtime-described row, which carries no token.
+Dn2CppObject* dn2cpp_methodref_from_token(const Dn2CppTypeInfo* owner, int32_t token,
+                                          const char* name, int32_t paramCount);
+Dn2CppObject* dn2cpp_fieldref_from_token(const Dn2CppTypeInfo* owner, int32_t token);
+// Expression<TDelegate>.Compile (dn2cpp_expression.cpp): binds a delegate of
+// `delegateType` to the lowered source of a lambda; `signature` names the kinds of
+// its parameters and its return, and `constants` holds what the source reads.
+Dn2CppObject* dn2cpp_expr_make_delegate(Dn2CppType* delegateType, Dn2CppString* source,
+                                        Dn2CppString* signature, Dn2CppArrayRef* constants);
+// A call through such a delegate (DN2CPP_DGBIND_DYNAMIC): the boxed arguments in,
+// the boxed result out.
+Dn2CppObject* dn2cpp_expr_invoke(Dn2CppReflBind* ctx, Dn2CppObject** argv);
 // Whether two closed-instance bindings of different rows over one receiver bind
 // one method, the answer delegate equality gives for them.
 bool dn2cpp_reflbind_selected_key(const Dn2CppReflBind* bind,

@@ -7035,6 +7035,8 @@ struct Dn2CppNullReceiverContextScope
 // template row's call on its clone, as the reflected type places Invoke's.
 Dn2CppObject* dn2cpp_reflbind_invoke(Dn2CppReflBind* ctx, Dn2CppObject* self, Dn2CppObject** argv)
 {
+    if (ctx->mode == DN2CPP_DGBIND_DYNAMIC)
+        return dn2cpp_expr_invoke(ctx, argv);
     if (self == nullptr && ctx->fault == DN2CPP_DGBIND_FAULT_NULL_RECEIVER)
         dn2cpp_throw_null_reference();
     if (self == nullptr && ctx->fault == DN2CPP_DGBIND_FAULT_NULL_BODILESS)
@@ -7058,7 +7060,7 @@ Dn2CppObject* dn2cpp_reflbind_invoke(Dn2CppReflBind* ctx, Dn2CppObject* self, Dn
                             Dn2CppInvokeMode::Bound);
 }
 
-static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_delegate_invoke_row(const Dn2CppTypeInfo* ti)
+Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_delegate_invoke_row(const Dn2CppTypeInfo* ti)
 {
     const auto reflection = ti->reflection();
     for (int32_t i = 0; i < reflection.methodCount; i++)
@@ -8100,6 +8102,85 @@ static Dn2CppMetadataHandle<Dn2CppMethodInfo> dn2cpp_find_method_instantiation(
             return handle;
     }
     return {};
+}
+
+// MethodBase.GetMethodFromHandle / FieldInfo.GetFieldFromHandle over an ldtoken the
+// transpiler resolved: the member's row on its declaring type, found by its
+// definition token. The transpile keeps the row (Compilation.ApplyMemberFromHandle).
+// A property accessor is found through its property; a runtime-described row (a
+// runtime-owned type's, which may carry no token) by name and parameter count when
+// exactly one row has them.
+Dn2CppObject* dn2cpp_methodref_from_token(const Dn2CppTypeInfo* owner, int32_t token,
+                                          const char* name, int32_t paramCount)
+{
+    if (owner != nullptr && token != 0)
+    {
+        dn2cpp_require_metadata(owner);
+        const auto reflection = owner->reflection();
+        for (int32_t i = 0; i < reflection.methodCount; i++)
+            if (reflection.methods[i]->metadataToken == token)
+                return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_methodref(reflection.methods[i], nullptr));
+        for (int32_t i = 0; i < reflection.ctorCount; i++)
+            if (reflection.ctors[i]->metadataToken == token)
+                return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_methodref(reflection.ctors[i], nullptr));
+        // A property accessor is the property's own row, which is the method
+        // Expression.Property matches against DeclaringType.GetProperties.
+        const bool getter = std::strncmp(name, "get_", 4) == 0, setter = std::strncmp(name, "set_", 4) == 0;
+        if (getter || setter)
+            for (int32_t i = 0; i < reflection.propCount; i++)
+            {
+                const auto prop = reflection.props[i];
+                const auto accessor = getter ? prop->getter : prop->setter;
+                if (accessor != nullptr && accessor->paramCount == paramCount
+                    && (accessor->metadataToken == token
+                        || (accessor->metadataToken == 0 && std::strcmp(prop->name, name + 4) == 0)))
+                    return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_methodref(accessor, nullptr));
+            }
+        Dn2CppMetadataHandle<Dn2CppMethodInfo> named = {};
+        int32_t hits = 0;
+        const bool ctor = std::strcmp(name, ".ctor") == 0;
+        const auto& rows = ctor ? reflection.ctors : reflection.methods;
+        const int32_t count = ctor ? reflection.ctorCount : reflection.methodCount;
+        for (int32_t i = 0; i < count; i++)
+            if (rows[i]->metadataToken == 0 && std::strcmp(rows[i]->name, name) == 0
+                && rows[i]->paramCount == paramCount)
+            {
+                named = rows[i];
+                hits++;
+            }
+        // A runtime-owned type's selected rows sit in the named runtime table.
+        for (int32_t i = 0; i < g_named_runtime_method_count; i++)
+        {
+            const auto method = g_named_runtime_methods[i];
+            if (method->declaringType != owner)
+                continue;
+            if (method->metadataToken == token)
+                return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_methodref(method, nullptr));
+            if (method->metadataToken == 0 && std::strcmp(method->name, name) == 0 && method->paramCount == paramCount)
+            {
+                named = method;
+                hits++;
+            }
+        }
+        if (hits == 1)
+            return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_methodref(named, nullptr));
+    }
+    dn2cpp_throw_platform_not_supported(
+        "MethodBase.GetMethodFromHandle: the method's reflection row is not in this image");
+}
+
+Dn2CppObject* dn2cpp_fieldref_from_token(const Dn2CppTypeInfo* owner, int32_t token)
+{
+    if (owner != nullptr && token != 0)
+    {
+        dn2cpp_require_metadata(owner);
+        const auto reflection = owner->reflection();
+        for (int32_t i = 0; i < reflection.fieldCount; i++)
+            if (reflection.fields[i]->metadataToken == token)
+                return reinterpret_cast<Dn2CppObject*>(dn2cpp_make_fieldref(reflection.fields[i], nullptr));
+    }
+    dn2cpp_throw_platform_not_supported(
+        "FieldInfo.GetFieldFromHandle: the field's reflection row is not in this image");
 }
 
 Dn2CppObject* dn2cpp_delegate_object_virtual_invoker(void* fn, Dn2CppObject* receiver,

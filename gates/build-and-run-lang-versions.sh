@@ -33,13 +33,14 @@
 # copies: dn2cpp refuses an input type named like a public CoreLib type unless it
 # is an attribute the compiler embeds.
 #
-# Two language features are NOT here because they diverge from real .NET on
-# purpose, and a diff gate cannot hold a deliberate divergence:
-#   - C# 4 `dynamic` (the DLR CallSite) and
-#   - C# 3 `Expression.Compile()`
-# are statically cut and raise a catchable PlatformNotSupportedException, the
-# NativeAOT posture. That the cut is loud is asserted by the freeze gate over
-# samples/dotnet/ReflectTypes/DynamicCodegenSubset.cs. Cs03 covers expression-tree
+# Two language features are NOT here:
+#   - C# 4 `dynamic` (the DLR CallSite) diverges from real .NET on purpose: it is
+#     statically cut and raises a catchable PlatformNotSupportedException, the
+#     NativeAOT posture, which a diff gate cannot hold; and
+#   - C# 3 `Expression.Compile()` runs through the nfcast expression compiler,
+#     whose covered subset and loud refusal of the rest are asserted by the
+#     freeze gate over samples/dotnet/ReflectTypes/{DynamicCodegenSubset,
+#     ExpressionCompileSubset}.cs. Cs03 covers expression-tree
 # *building*, which does transpile; Cs04 covers the rest of C# 4.
 source "$(dirname "$0")/_common.sh"
 

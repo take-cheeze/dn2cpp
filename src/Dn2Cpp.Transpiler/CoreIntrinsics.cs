@@ -1075,6 +1075,7 @@ internal static partial class CoreIntrinsics
         ["dn2cpp_array_n_type"] = "erasure: the imprecise packed (element-unknown) array handle — its name is the abstract base's, not a CLR array type",
         ["dn2cpp_blockingnode_type"] = "not a FullName: BlockingCollection<T>+Node is private and nested, so its FullName is the bare \"Node\"",
         ["dn2cpp_reflbind_type"] = "not a CLR type: <ReflectionDelegateBind>, a runtime-internal shape",
+        ["dn2cpp_expr_lambda_type"] = "not a CLR type: <CompiledExpression>, a runtime-internal shape",
         ["dn2cpp_vts_bridge_type"] = "not a CLR type: dn2cpp.ValueTaskSourceBridge",
         ["dn2cpp_workitem_invoker_type"] = "not a CLR type: dn2cpp.WorkItemInvoker",
         // The third pattern, and the only member of it: the handle is a FALLBACK the
