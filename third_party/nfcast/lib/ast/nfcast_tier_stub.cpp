@@ -14,6 +14,8 @@ int tier_loop(Frame&, Node*, TierLoop*&, TierLoopState&, bool) { return 0; }
 void tier_free(TierProto*) {}  // no TierProto is ever made without the tier
 void tier_init_from_env(State&) {}
 void tier_shutdown(State&) {}
+// No compiled run is ever abandoned, so no native call waits to be replayed.
+bool tier_replay(State&, Native*, Rets&) { return false; }
 
 TierOptions State::tier_options() const {
   TierOptions off;

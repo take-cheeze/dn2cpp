@@ -296,9 +296,15 @@ Node* n_localfunc(Proto& P, int line, VarInfo* var, Node* fn);
 Node* n_return(Proto& P, int line, std::vector<Node*> exprs);
 Node* n_break(Proto& P, int line);
 
+// A call of a native with a tier signature while the interpreter redoes the call that a compiled run was abandoned in: the native
+// ran once already, in that run, and what it returned (or raised) is given again instead (nfcast_tier.cpp, docs/notes/ast.md,
+// "Native calls"). False when there is nothing to replay.
+bool tier_replay(State& S, Native* nat, Rets& out);
+
 // Runs a native function. WHERE is the node that called it (null: another native called it).
 inline void invoke_native(State& S, Native* nat, Value* args, int n, Rets& out, Node* where) {
   if (S.depth >= S.max_depth) S.rt_error("stack overflow");
+  if (nat->tier_sig && S.tier && tier_replay(S, nat, out)) return;
   ++S.depth;
   Node* sw = S.call_where;
   Native* sn = S.cur_native;

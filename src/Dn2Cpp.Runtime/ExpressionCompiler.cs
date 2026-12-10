@@ -41,7 +41,7 @@ public static class ExpressionRuntime
 /// into the exception .NET throws (see the prelude).
 /// <para>Fields, properties, methods and constructors run through reflection on the
 /// rows the transpile keeps for the tree's member tokens. A .NET object is its
-/// address in the script; the chunk's argument L names the compiled lambda, whose
+/// address in the script (0 for null); the chunk's argument L names the compiled lambda, whose
 /// constants (<see cref="Lowering.Constants"/>) hold each member, an argument buffer
 /// for it and the object constants.</para>
 /// </remarks>
@@ -62,11 +62,13 @@ public static class ExpressionCompiler
     // The helpers raise only faults nfcast's tier also stops on, so a lambda that
     // uses them still compiles to native code: an integer // or % by zero is
     // DivideByZeroException, and a numeric for with a zero step (overflow()) is
-    // OverflowException. f32 and math_fmod are native functions; a lambda that
-    // needs them stays interpreted.
+    // OverflowException. f32, fmod and the member sites are native functions with
+    // a tier signature, which nfcast's tier calls from native code (each member
+    // site is a native of its own, made by __site from its kinds, so its signature
+    // is fixed).
     private const string Prelude = @"local L = ...
-local math_huge, math_fmod = math.huge, math.fmod
-local f32, __fld, __inv, __new, __obj = __dn2cpp_f32, __dn2cpp_fld, __dn2cpp_inv, __dn2cpp_new, __dn2cpp_obj
+local math_huge = math.huge
+local f32, fmod, __obj, __site = __dn2cpp_f32, __dn2cpp_fmod, __dn2cpp_obj, __dn2cpp_site
 local function w32(x) return ((x + 2147483648) & 4294967295) - 2147483648 end
 local function overflow() for _ = 1, 1, 0 do end return 0 end
 local function ck32(x) if x < -2147483648 or x > 2147483647 then return overflow() end return x end
@@ -111,6 +113,9 @@ local function bor(a, b) return a or b end
     {
         internal readonly List<object> Constants = new();
         private readonly Dictionary<ParameterExpression, string> _parameters = new();
+        // One native per distinct (operation, kinds): its local's name, in order.
+        private readonly Dictionary<string, string> _sites = new();
+        private readonly StringBuilder _siteLocals = new();
         private StringBuilder _out = new();
         private int _temps;
         private string _indent = "  ";
@@ -133,6 +138,7 @@ local function bor(a, b) return a or b end
 
             string result = Emit(lambda.Body);
             var src = new StringBuilder(Prelude);
+            src.Append(_siteLocals);
             src.Append("return function(").Append(string.Join(", ", names)).Append(")\n");
             src.Append(_out);
             if (lambda.ReturnType == typeof(void))
@@ -160,7 +166,22 @@ local function bor(a, b) return a or b end
             return 'o';
         }
 
-        private static string Quote(string kinds) => "'" + kinds + "'";
+        // The native of a member site: __site(op, kinds) at the top of the chunk, an
+        // upvalue of the lambda.
+        private string Site(string op, string kinds)
+        {
+            string key = op + " " + kinds;
+            if (!_sites.TryGetValue(key, out string? name))
+            {
+                if (_sites.Count >= 120)
+                    throw Unsupported("an expression with this many distinct member signatures");
+                name = "__" + op + _sites.Count.ToString(CultureInfo.InvariantCulture);
+                _sites[key] = name;
+                _siteLocals.Append("local ").Append(name).Append(" = __site('").Append(op).Append("', '")
+                    .Append(kinds).Append("')\n");
+            }
+            return name;
+        }
 
         // A member site: the member and its argument buffer, at k and k + 1.
         private int Member(object member, int parameters)
@@ -206,19 +227,19 @@ local function bor(a, b) return a or b end
             string kinds = SiteKinds(!method.IsStatic, parameters, method.ReturnType);
             string args = Arguments(arguments);
             int k = Member(method, parameters.Length);
-            return "__inv(L, " + K(k) + ", " + Quote(kinds) + ", " + target + args + ")";
+            return Site("inv", kinds) + "(L, " + K(k) + ", " + target + args + ")";
         }
 
         private string MemberAccess(MemberExpression m)
         {
-            string target = m.Expression is null ? "nil" : Emit(m.Expression);
+            string target = m.Expression is null ? "0" : Emit(m.Expression);
             switch (m.Member)
             {
                 case FieldInfo field:
                 {
                     string kinds = (field.IsStatic ? "" : ".") + ">" + KindOf(field.FieldType);
                     int k = Member(field, 0);
-                    return "__fld(L, " + K(k) + ", " + Quote(kinds) + ", " + target + ")";
+                    return Site("fld", kinds) + "(L, " + K(k) + ", " + target + ")";
                 }
                 case PropertyInfo property:
                 {
@@ -228,7 +249,7 @@ local function bor(a, b) return a or b end
                         throw Unsupported("an indexed property");
                     string kinds = SiteKinds(!getter.IsStatic, Array.Empty<ParameterInfo>(), property.PropertyType);
                     int k = Member(getter, 0);
-                    return "__inv(L, " + K(k) + ", " + Quote(kinds) + ", " + target + ")";
+                    return Site("inv", kinds) + "(L, " + K(k) + ", " + target + ")";
                 }
                 default:
                     throw Unsupported("a member access of " + m.Member.MemberType);
@@ -299,7 +320,7 @@ local function bor(a, b) return a or b end
                 {
                     var u = (UnaryExpression)e;
                     if (u.Method != null)
-                        return Invoke(u.Method, "nil", new[] { u.Operand });
+                        return Invoke(u.Method, "0", new[] { u.Operand });
                     char from = KindOf(u.Operand.Type), to = KindOf(u.Type);
                     if (from == 'o' || to == 'o')
                     {
@@ -328,7 +349,7 @@ local function bor(a, b) return a or b end
                 case ExpressionType.Call:
                 {
                     var c = (MethodCallExpression)e;
-                    return MathCall(c) ?? Invoke(c.Method, c.Object is null ? "nil" : Emit(c.Object), c.Arguments);
+                    return MathCall(c) ?? Invoke(c.Method, c.Object is null ? "0" : Emit(c.Object), c.Arguments);
                 }
                 case ExpressionType.New:
                 {
@@ -339,7 +360,7 @@ local function bor(a, b) return a or b end
                     string kinds = SiteKinds(false, parameters, n.Type);
                     string args = Arguments(n.Arguments);
                     int k = Member(n.Constructor, parameters.Length);
-                    return "__new(L, " + K(k) + ", " + Quote(kinds) + args + ")";
+                    return Site("new", kinds) + "(L, " + K(k) + args + ")";
                 }
                 case ExpressionType.Add:
                 case ExpressionType.AddChecked:
@@ -373,7 +394,7 @@ local function bor(a, b) return a or b end
             if (kind == 'o')
             {
                 if (v is null)
-                    return "nil";
+                    return "0";
                 int k = Constants.Count;
                 Constants.Add(v);
                 return "__obj(L, " + K(k) + ")";
@@ -434,7 +455,7 @@ local function bor(a, b) return a or b end
         private string Unary(UnaryExpression u)
         {
             if (u.Method != null)
-                return Invoke(u.Method, "nil", new[] { u.Operand });
+                return Invoke(u.Method, "0", new[] { u.Operand });
             char k = KindOf(u.Type);
             string x = Emit(u.Operand);
             switch (u.NodeType)
@@ -505,7 +526,7 @@ local function bor(a, b) return a or b end
             {
                 if (b.IsLiftedToNull || b.IsLifted)
                     throw Unsupported("a lifted operator");
-                return Invoke(b.Method, "nil", new[] { b.Left, b.Right });
+                return Invoke(b.Method, "0", new[] { b.Left, b.Right });
             }
             if (b.Conversion != null)
                 throw Unsupported("a coalescing conversion");
@@ -550,7 +571,7 @@ local function bor(a, b) return a or b end
                     ExpressionType.Subtract or ExpressionType.SubtractChecked => "(" + x + " - " + y + ")",
                     ExpressionType.Multiply or ExpressionType.MultiplyChecked => "(" + x + " * " + y + ")",
                     ExpressionType.Divide => "(" + x + " / " + y + ")",
-                    ExpressionType.Modulo => "math_fmod(" + x + ", " + y + ")",
+                    ExpressionType.Modulo => "fmod(" + x + ", " + y + ")",
                     _ => throw Unsupported("the " + b.NodeType + " of two floating values"),
                 };
                 return k == 'f' ? "f32(" + r + ")" : r;

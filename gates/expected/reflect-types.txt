@@ -787,6 +787,7 @@ static: 1.5
 pick: 4
 isnull: True
 mk: 3
+hot: 83978 tick@4000 36035998.5 nre@2500 calls=17999
 built: 28
 lambda: 2.5
 True

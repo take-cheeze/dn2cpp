@@ -225,6 +225,11 @@ typedef struct nfcr_Ctx {
   nfcr_i64 rtag;       // the kind of a result that is an nfcr_N: 1 a float (the result is in W.d), 0 an integer
   nfcr_i64 tgt;        // a tail call of another function of the unit that runs next: 1 + its instance, 0 for none (see Gen::tail_jump)
   nfcr_W targ[24];     // its arguments: two words per parameter (an N takes two, as in the entry trampoline), at most 12 parameters
+  // A call of a native that has a tier signature (Native::tier_sig): ncall(cx, k, a, r) runs native K of the unit (its index among
+  // the unit's natives) with the arguments in A, two words each (the value, and its kind: 0 an integer, 1 a float, 2 a boolean),
+  // and puts the result in R the same way. Nonzero: the run must be abandoned (the engine has kept what the native did).
+  int (*ncall)(struct nfcr_Ctx* cx, nfcr_i64 k, const nfcr_W* a, nfcr_W* r);
+  void* host;          // the engine's, for ncall
 } nfcr_Ctx;
 
 #endif  // NFCAST_TIER_RT_H

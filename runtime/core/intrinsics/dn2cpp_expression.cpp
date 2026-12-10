@@ -16,23 +16,30 @@
 // for a return v void. The lambda's has one letter per parameter and one for the
 // return; a member site's is "<parameters>><result>".
 //
-// A .NET object is an integer in the script: its address, nil for null. The script
+// A .NET object is an integer in the script: its address, 0 for null (so a value
+// of an object type is always an integer, which nfcast's tier can type). The script
 // cannot keep it alive, so every object handed to the script is also rooted until
 // the outermost call returns, and the lambda's constants array roots the objects
-// its source names. Members run through reflection (natives __fld, __inv, __new),
-// on rows the transpile kept for the expression tree's member tokens.
+// its source names. Members run through reflection, on rows the transpile kept for
+// the expression tree's member tokens: each member site of a chunk calls a native
+// that __dn2cpp_site made for its operation and kinds.
 //
 // One interpreter serves the process, behind a recursive lock (a compiled lambda
 // may run another from a member it calls). nfcast's tier compiles hot lambdas to
 // native code when the environment asks for it: NFCAST_TIER=1 (or async) turns it
-// on, NFCXX names the nfcxx driver, NFCAST_TIER_THRESHOLD sets the call count. A
-// lambda that reaches a member through a native stays interpreted.
+// on, NFCXX names the nfcxx driver, NFCAST_TIER_THRESHOLD sets the call count. The
+// natives here declare a tier signature (Native::tier_sig), so a lambda that calls
+// members still compiles: the native code calls them, and a run it abandons is
+// redone by the interpreter with the record of those calls (nfcast's "Native
+// calls"), so each member runs once.
 
 #include "dn2cpp_core.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 
@@ -130,7 +137,7 @@ Dn2CppObject* as_object(const nfcast::Value& v)
 nfcast::Value object_value(Dn2CppObject* o)
 {
     if (o == nullptr)
-        return nfcast::Value();
+        return nfcast::Value::integer(0);
     expr_roots().add(o);
     return nfcast::Value::integer(static_cast<int64_t>(reinterpret_cast<intptr_t>(o)));
 }
@@ -176,9 +183,65 @@ void expr_f32(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&
     r.push(nfcast::Value::number(static_cast<float>(as_double(v))));
 }
 
-// A member site's operands: (lambda, k, kinds, ...). Constant k is the member,
-// k + 1 its argument buffer (an object[] as long as its parameter list). The
-// kinds start with '.' for an instance member.
+// The lowering's fmod, for float and double remainders (math.fmod of two floats).
+void expr_fmod(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&)
+{
+    if ((a[0].t != nfcast::T_INT && a[0].t != nfcast::T_FLT) || (a[1].t != nfcast::T_INT && a[1].t != nfcast::T_FLT))
+        S.rt_error("fmod: numbers expected");
+    r.push(nfcast::Value::number(std::fmod(as_double(a[0]), as_double(a[1]))));
+}
+
+// The kinds of a member site's native (Native::data): '.' first for an instance
+// member, the parameters', '>' and the result's; and the tier signature they
+// give: the lambda and k, the target for __fld and __inv, then the parameters.
+// Interned for the life of the process, as natives point at them.
+struct SiteKinds
+{
+    std::string kinds;
+    std::string sig;
+};
+
+const SiteKinds* intern_site(nfcast::State& S, std::string_view op, std::string_view kinds)
+{
+    static std::map<std::string, SiteKinds> table;
+    std::string key = std::string(op) + " " + std::string(kinds);
+    auto it = table.find(key);
+    if (it != table.end())
+        return &it->second;
+    std::string_view k = kinds;
+    bool instance = !k.empty() && k[0] == '.';
+    if (instance)
+        k.remove_prefix(1);
+    size_t arrow = k.find('>');
+    if (arrow == std::string_view::npos || arrow + 2 != k.size() || (op == "fld" && arrow != 0))
+        S.rt_error("bad member site kinds");
+    auto letter = [&S](char c, bool result) -> char {
+        switch (c)
+        {
+        case 'b': return 'b';
+        case 'i': case 'l': case 'o': return 'i';
+        case 'f': case 'd': return result ? 'f' : 'n';
+        case 'v': if (result) return 'v'; [[fallthrough]];
+        default: S.rt_error("bad member site kinds");
+        }
+        return 0;
+    };
+    SiteKinds sk;
+    sk.kinds = std::string(kinds);
+    sk.sig = op == "new" ? "ii" : "iii";
+    for (size_t i = 0; i < arrow; i++)
+        sk.sig += letter(k[i], false);
+    sk.sig += '>';
+    sk.sig += letter(k[arrow + 1], true);
+    // nfcast's tier calls natives of at most 12 arguments; a longer site stays
+    // interpreted (no signature).
+    if (sk.sig.size() - 2 > 12)
+        sk.sig.clear();
+    return &table.emplace(std::move(key), std::move(sk)).first->second;
+}
+
+// A member site's operands: (lambda, k, ...). Constant k is the member, k + 1 its
+// argument buffer (an object[] as long as its parameter list).
 struct Site
 {
     Dn2CppObject* member;
@@ -188,24 +251,41 @@ struct Site
     bool instance;
 };
 
-Site site_of(nfcast::State& S, nfcast::Args a, int params)
+Site site_of(nfcast::State& S, nfcast::Args a, nfcast::Native& self, int params)
 {
     auto* lam = reinterpret_cast<Dn2CppExprLambda*>(as_object(a[0]));
     int64_t k = as_integer(a[1]);
-    if (lam == nullptr || lam->constants == nullptr || k < 0 || k + 1 >= lam->constants->length || a[2].t != nfcast::T_STR)
+    if (lam == nullptr || lam->constants == nullptr || k < 0 || k + 1 >= lam->constants->length || self.data == nullptr)
         S.rt_error("bad member site");
     Site s;
     s.member = lam->constants->data[k];
     s.buffer = reinterpret_cast<Dn2CppArrayRef*>(lam->constants->data[k + 1]);
-    s.kinds = a[2].s()->view();
+    s.kinds = static_cast<const SiteKinds*>(self.data)->kinds;
     s.instance = !s.kinds.empty() && s.kinds[0] == '.';
     if (s.instance)
         s.kinds.remove_prefix(1);
     size_t arrow = s.kinds.find('>');
-    if (arrow == std::string_view::npos || static_cast<int>(arrow) != params || arrow + 2 != s.kinds.size())
-        S.rt_error("bad member site kinds");
+    if (static_cast<int>(arrow) != params)
+        S.rt_error("bad member site arguments");
     s.result = s.kinds[arrow + 1];
     return s;
+}
+
+// A managed exception a member raises is kept by nfcast's tier until the
+// interpreter replays the call (a run it abandoned): root its object until the
+// outermost call returns, as nothing the collector scans holds it meanwhile.
+template <class F>
+void rooting_exceptions(F&& f)
+{
+    try
+    {
+        f();
+    }
+    catch (Dn2CppException& e)
+    {
+        expr_roots().add(e.obj);
+        throw;
+    }
 }
 
 void fill_arguments(nfcast::State& S, const Site& s, nfcast::Args a, int first)
@@ -223,35 +303,58 @@ void push_result(nfcast::Rets& r, char kind, Dn2CppObject* box)
         r.push(to_script(kind, box));
 }
 
-// __fld(lambda, k, ">kind", target): FieldInfo.GetValue; a null target reads a static.
-void expr_fld(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&)
+// __fld(lambda, k, target): FieldInfo.GetValue; a 0 target reads a static.
+void expr_fld(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native& self)
 {
-    Site s = site_of(S, a, 0);
-    if (s.instance && as_object(a[3]) == nullptr)
-        dn2cpp_throw_null_reference();
-    Dn2CppObject* value = dn2cpp_fieldref_get_value(reinterpret_cast<Dn2CppFieldRef*>(s.member), as_object(a[3]));
-    push_result(r, s.result, value);
+    Site s = site_of(S, a, self, 0);
+    rooting_exceptions([&] {
+        if (s.instance && as_object(a[2]) == nullptr)
+            dn2cpp_throw_null_reference();
+        Dn2CppObject* value = dn2cpp_fieldref_get_value(reinterpret_cast<Dn2CppFieldRef*>(s.member), as_object(a[2]));
+        push_result(r, s.result, value);
+    });
 }
 
-// __inv(lambda, k, kinds, target, args...): MethodInfo.Invoke, exceptions unwrapped.
-void expr_inv(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&)
+// __inv(lambda, k, target, args...): MethodInfo.Invoke, exceptions unwrapped.
+void expr_inv(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native& self)
 {
-    Site s = site_of(S, a, static_cast<int>(a.n) - 4);
-    if (s.instance && as_object(a[3]) == nullptr)
-        dn2cpp_throw_null_reference();
-    fill_arguments(S, s, a, 4);
-    Dn2CppObject* value = dn2cpp_methodref_invoke(reinterpret_cast<Dn2CppMethodRef*>(s.member), as_object(a[3]),
-                                                  s.buffer, false);
-    push_result(r, s.result, value);
+    Site s = site_of(S, a, self, static_cast<int>(a.n) - 3);
+    rooting_exceptions([&] {
+        if (s.instance && as_object(a[2]) == nullptr)
+            dn2cpp_throw_null_reference();
+        fill_arguments(S, s, a, 3);
+        Dn2CppObject* value = dn2cpp_methodref_invoke(reinterpret_cast<Dn2CppMethodRef*>(s.member), as_object(a[2]),
+                                                      s.buffer, false);
+        push_result(r, s.result, value);
+    });
 }
 
-// __new(lambda, k, kinds, args...): ConstructorInfo.Invoke, exceptions unwrapped.
-void expr_new(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&)
+// __new(lambda, k, args...): ConstructorInfo.Invoke, exceptions unwrapped.
+void expr_new(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native& self)
 {
-    Site s = site_of(S, a, static_cast<int>(a.n) - 3);
-    fill_arguments(S, s, a, 3);
-    Dn2CppObject* value = dn2cpp_ctorref_invoke(reinterpret_cast<Dn2CppMethodRef*>(s.member), s.buffer, false);
-    push_result(r, s.result, value);
+    Site s = site_of(S, a, self, static_cast<int>(a.n) - 2);
+    rooting_exceptions([&] {
+        fill_arguments(S, s, a, 2);
+        Dn2CppObject* value = dn2cpp_ctorref_invoke(reinterpret_cast<Dn2CppMethodRef*>(s.member), s.buffer, false);
+        push_result(r, s.result, value);
+    });
+}
+
+// __site(op, kinds): the native of a member site ("fld", "inv" or "new"), with
+// the tier signature its kinds give.
+void expr_site(nfcast::State& S, nfcast::Args a, nfcast::Rets& r, nfcast::Native&)
+{
+    if (a.n != 2 || a[0].t != nfcast::T_STR || a[1].t != nfcast::T_STR)
+        S.rt_error("bad member site");
+    std::string_view op = a[0].s()->view();
+    nfcast::NativeFn fn = op == "fld" ? expr_fld : op == "inv" ? expr_inv : op == "new" ? expr_new : nullptr;
+    if (fn == nullptr)
+        S.rt_error("bad member site");
+    const SiteKinds* sk = intern_site(S, op, a[1].s()->view());
+    nfcast::Native* n = S.new_native(fn, op == "fld" ? "__fld" : op == "inv" ? "__inv" : "__new");
+    n->data = const_cast<SiteKinds*>(sk);
+    n->tier_sig = sk->sig.empty() ? nullptr : sk->sig.c_str();
+    r.push(nfcast::Value::function(n));
 }
 
 // __obj(lambda, k): the object constant k.
@@ -269,14 +372,15 @@ nfcast::State& expr_state()
     static nfcast::State* S = [] {
         auto* s = new nfcast::State();
         s->open_libs();
-        auto def = [s](const char* name, nfcast::NativeFn fn) {
-            s->globals->set_str(*s, s->str(name), nfcast::Value::function(s->new_native(fn, name)));
+        auto def = [s](const char* name, nfcast::NativeFn fn, const char* sig) {
+            nfcast::Native* n = s->new_native(fn, name);
+            n->tier_sig = sig;
+            s->globals->set_str(*s, s->str(name), nfcast::Value::function(n));
         };
-        def("__dn2cpp_f32", expr_f32);
-        def("__dn2cpp_fld", expr_fld);
-        def("__dn2cpp_inv", expr_inv);
-        def("__dn2cpp_new", expr_new);
-        def("__dn2cpp_obj", expr_obj);
+        def("__dn2cpp_f32", expr_f32, "n>f");
+        def("__dn2cpp_fmod", expr_fmod, "nn>f");
+        def("__dn2cpp_obj", expr_obj, "ii>i");
+        def("__dn2cpp_site", expr_site, nullptr);
         return s;
     }();
     return *S;

@@ -145,7 +145,11 @@ inline bool spawn(Child& c, const std::vector<std::string>& args, const std::str
   c = Child();
   c.started_ms = now_ms();
   int sp[2] = {-1, -1};
-  if (::pipe2(sp, O_CLOEXEC) != 0) sp[0] = sp[1] = -1;  // without it the status is what waitpid gives (see take_status)
+  // Close-on-exec, so the driver and its children do not hold the write end open. pipe() and fcntl rather than pipe2, which macOS
+  // lacks; nothing else forks between the two calls (the tier spawns from the thread that owns the State).
+  if (::pipe(sp) != 0) sp[0] = sp[1] = -1;  // without it the status is what waitpid gives (see take_status)
+  for (int fd : sp)
+    if (fd >= 0) ::fcntl(fd, F_SETFD, ::fcntl(fd, F_GETFD) | FD_CLOEXEC);
   pid_t pid = ::fork();
   if (pid < 0) {
     if (sp[0] >= 0) ::close(sp[0]);

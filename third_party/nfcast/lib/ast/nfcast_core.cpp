@@ -167,6 +167,7 @@ Native* State::new_native(NativeFn fn, const char* name, void* data, const Value
   n->name = name;
   n->data = data;
   n->up = up;
+  n->tier_sig = nullptr;
   return n;
 }
 

@@ -31,6 +31,43 @@ namespace ExpressionCompileSubset
             catch (Exception e) { Console.WriteLine(label + ": " + e.GetType().Name); }
         }
 
+        internal static int Calls;
+        public static int Tick(int x) { Calls++; if (x == 4000) throw new InvalidOperationException("tick"); return x & 7; }
+        public static double Half(double x) { Calls++; return x / 2; }
+
+        // Hot lambdas that call members, and a hot member read that meets a null
+        // target. Each member call happens once (Calls), also under nfcast's tier
+        // (NFCAST_TIER=1), where the lambdas run as native code that calls the
+        // members and a run abandoned half way is redone with the record of the
+        // calls it made.
+        private static string Hot()
+        {
+            Expression<Func<int, int>> e = i => Tick(i) * 3 + Tick(i + 1);
+            var f = e.Compile();
+            long sum = 0;
+            Calls = 0;
+            string thrown = "none";
+            for (int i = 0; i < 6000; i++)
+            {
+                try { sum += f(i); }
+                catch (InvalidOperationException x) { thrown = x.Message + "@" + i; }
+            }
+            Expression<Func<Point, int, double>> g = (p, i) => p.X * i + p.Dot(p) + Half(i);
+            var h = g.Compile();
+            var pt = new Point(1.5, 2);
+            double acc = 0;
+            for (int i = 0; i < 6000; i++) acc += h(pt, i);
+            Expression<Func<Point, double>> n = p => p.X;
+            var nf = n.Compile();
+            string nre = "none";
+            for (int i = 0; i < 3000; i++)
+            {
+                try { acc += nf(i == 2500 ? null : pt); }
+                catch (NullReferenceException) { nre = "nre@" + i; }
+            }
+            return sum + " " + thrown + " " + acc + " " + nre + " calls=" + Calls;
+        }
+
         private static int Collatz()
         {
             Expression<Func<int, int>> sel = n => n % 2 == 0 ? n / 2 : 3 * n + 1;
@@ -69,6 +106,7 @@ namespace ExpressionCompileSubset
             Show("pick", () => { Expression<Func<Point, Point, Point>> e = (p, q) => p.X > q.X ? p : q; return e.Compile()(new Point(1, 2), new Point(3, 4)).Y; });
             Show("isnull", () => { Expression<Func<Point, bool>> e = p => p == null || p.Name == null; return e.Compile()(null); });
             Show("mk", () => { Expression<Func<double, Point>> e = d => new Point(d, d + 1); return e.Compile()(2).Y; });
+            Show("hot", Hot);
 
             // hand-built tree
             Show("built", () =>

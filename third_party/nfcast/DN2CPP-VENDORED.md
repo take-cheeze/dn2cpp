@@ -11,7 +11,8 @@ delegate of the lambda's type to it.
 ## Version
 
 - Upstream: https://github.com/take-cheeze/nfcxx
-- Commit: `aed2346b3946e3f22f1a9a087890a5d2e6d866da`.
+- Commit: `d2eeb4bce31d090d7a38d6d80e748de68ecf6fae` (nfcxx branch `claude/peaceful-edison-y3p1f1`: main
+  plus the tier's native calls, until that is merged).
 - License: MIT (`LICENSE`, copied from the repository root).
 
 Every vendored file is byte-identical to that commit. `DN2CPP-VENDORED.md` is
@@ -22,8 +23,9 @@ the local provenance record.
 The upstream layout is kept so relative includes stay intact:
 
 - `lib/ast/`: `nfcast.hpp`, the implementation headers and includes, and the
-  eight sources the interpreter links (`nfcast_core`, `_ops`, `_parse`,
-  `_nodes`, `_lib`, `_tier`, `_jit`, `_bytecode`).
+  nine sources the interpreter links (`nfcast_core`, `_ops`, `_parse`,
+  `_nodes`, `_lib`, `_bytecode`, and on Linux only `_tier`, `_jit` and
+  `_jitprof`).
 - `lib/eval/nfceval_build.hpp`: the driver invocation the tier uses.
 - `tools/lua54bc/lua54_chunk.{hpp,cpp}`: the Lua 5.4 chunk reader behind
   `nfcast_bytecode.cpp`.
@@ -48,7 +50,13 @@ other platforms `lib/ast/nfcast_tier_stub.cpp`, a dn2cpp addition rather than a
 vendored file, provides the engine's tier hooks as no-ops, and every expression
 is interpreted.
 
-A lambda that calls a native (a member of a .NET object, a `float` rounding, or
-`math.fmod`) stays interpreted; pure integer and `double` arithmetic tiers.
+The natives the lowering calls (each member site's, `f32`, `fmod` and the
+object constants') declare a tier signature (`Native::tier_sig`), so a lambda
+that reads fields, calls methods or constructs objects tiers too: the native
+code calls the members, and a run it abandons (a fault, a .NET exception, a
+null target) is redone by the interpreter from the record of the calls it made,
+so each member runs once (nfcxx `docs/notes/ast.md`, "Native calls"). A .NET
+object is its address in the script and null is `0`, so object values are
+integers the tier can type.
 `DN2CPP_EXPR_DUMP=1` prints the nfcast source of each compiled expression to
 stderr, which shows what a lambda was lowered to.

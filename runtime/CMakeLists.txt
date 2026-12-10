@@ -553,7 +553,8 @@ else()
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             target_sources(dn2cpp_nfcast PRIVATE
                 "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier.cpp"
-                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jit.cpp")
+                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jit.cpp"
+                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jitprof.cpp")
         else()
             target_sources(dn2cpp_nfcast PRIVATE
                 "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier_stub.cpp")
