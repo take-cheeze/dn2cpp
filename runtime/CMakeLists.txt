@@ -545,10 +545,19 @@ else()
             "${_dn2cpp_nfcast_root}/lib/ast/nfcast_parse.cpp"
             "${_dn2cpp_nfcast_root}/lib/ast/nfcast_nodes.cpp"
             "${_dn2cpp_nfcast_root}/lib/ast/nfcast_lib.cpp"
-            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier.cpp"
-            "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jit.cpp"
             "${_dn2cpp_nfcast_root}/lib/ast/nfcast_bytecode.cpp"
             "${_dn2cpp_nfcast_root}/tools/lua54bc/lua54_chunk.cpp")
+        # Tiering (NFCAST_TIER) runs the nfcxx driver and loads its output through
+        # Linux process, pipe and dlopen calls; elsewhere the engine's tier hooks
+        # are no-ops and every compiled expression is interpreted.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_sources(dn2cpp_nfcast PRIVATE
+                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier.cpp"
+                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_jit.cpp")
+        else()
+            target_sources(dn2cpp_nfcast PRIVATE
+                "${_dn2cpp_nfcast_root}/lib/ast/nfcast_tier_stub.cpp")
+        endif()
         _dn2cpp_compile_options_silent(dn2cpp_nfcast)
         target_include_directories(dn2cpp_nfcast PUBLIC "${_dn2cpp_nfcast_root}/lib/ast")
         target_link_libraries(dn2cpp_nfcast PUBLIC ${CMAKE_DL_LIBS})

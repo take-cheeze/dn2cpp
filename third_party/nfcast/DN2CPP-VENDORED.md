@@ -42,6 +42,12 @@ time: `NFCAST_TIER=1` (or `async`) turns it on, `NFCXX` names the driver and
 `nfcast_tier_rt.h` is found next to `nfcast_tier.cpp` in this tree. With
 `NFCAST_TIER` unset, compiled expressions are only interpreted.
 
+Tiering is built on Linux only: `nfcast_tier.cpp` and `nfcast_jit.cpp` run the
+driver and load its output through Linux process, pipe and `dlopen` calls. On
+other platforms `lib/ast/nfcast_tier_stub.cpp`, a dn2cpp addition rather than a
+vendored file, provides the engine's tier hooks as no-ops, and every expression
+is interpreted.
+
 A lambda that calls a native (a member of a .NET object, a `float` rounding, or
 `math.fmod`) stays interpreted; pure integer and `double` arithmetic tiers.
 `DN2CPP_EXPR_DUMP=1` prints the nfcast source of each compiled expression to

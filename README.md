@@ -110,8 +110,9 @@ each is settled, and each refuses out loud rather than answering wrong:
   conversions, `Math.*`, and fields, properties, methods and constructors of
   .NET objects through reflection; any other node (blocks, loops,
   assignment, other primitives) throws a catchable
-  `PlatformNotSupportedException` naming the node. `NFCAST_TIER=1` with
-  `NFCXX=<nfcxx driver>` tiers hot numeric lambdas to native code.
+  `PlatformNotSupportedException` naming the node. On Linux,
+  `NFCAST_TIER=1` with `NFCXX=<nfcxx driver>` tiers hot numeric lambdas to
+  native code.
 - `MakeGenericType`/`MakeGenericMethod` reach only instantiations in the
   AOT image; anything else throws. A recognized call whose type arguments
   are known, and satisfy the definition's constraints, is served as if the
